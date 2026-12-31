@@ -30,6 +30,10 @@ cm-department-AuxiliarySupport-description = The Auxiliary support personnel are
 department-CMOther = Other
 cm-department-Other-description = ""
 
+# fax responders
+rmc-department-fax-responders = Fax Responders
+rmc-department-fax-responders-description = Staff who answer the faxes sent from the ship.
+
 # survivor
 department-CMSurvivor = Survivor
 cm-department-Survivor-description = Survive whenever possible by yourself or with other survivors.

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Linq;
+using Content.Server._RMC14.FaxResponder;
 using Content.Server._RMC14.Marines;
 using Content.Shared.Roles;
 using Robust.Shared.Prototypes;
@@ -27,7 +28,8 @@ public sealed partial class MarinePresenceAnnounceSystem : EntitySystem
 
     public void AnnounceLateJoin(bool lateJoin, bool silent, EntityUid mob, string jobId, string jobName, JobPrototype jobPrototype)
     {
-        if (!lateJoin || silent)
+        // fax responders arent on the ship so ares doesnt announce them
+        if (!lateJoin || silent || HasComp<FaxResponderComponent>(mob))
             return;
 
         var ares = _aresCore.EnsureMarineARES();

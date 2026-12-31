@@ -1,0 +1,17 @@
+- type: department
+  parent: CMDepartmentBase
+  id: RMCFaxResponders
+  name: rmc-department-fax-responders
+  description: rmc-department-fax-responders-description
+  color: "#6B4C9A"
+  roles:
+  - CMWeYaresponder
+  - CMFreePressResponder
+  - CMCLFResponder
+  - CMCMBResponder
+  - CMProvostResponder
+  - CMSPPResponder
+  - CMTSEResponder
+  - RMCUNMCResponder
+  departmentRadio: null
+  headOfDepartment: null

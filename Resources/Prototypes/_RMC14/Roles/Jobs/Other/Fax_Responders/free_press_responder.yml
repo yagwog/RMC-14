@@ -8,7 +8,6 @@
   - !type:RoleTimeRequirement
     role: CMJobLiaison
     time: 270000 # 75 hours
-  setPreference: false
   ranks:
     RMCRankCivilian: []
   startingGear: RMCGearFreePressResponder
@@ -49,7 +48,6 @@
     head: ClothingHeadHatFedoraBrown
     id: RMCIDCardFreePressResponder
     # ears: RMCHeadsetFreePressResponder # removed for now, may come back as listen-only
-    eyes: RMCGlassesMedicalHUDGlasses
     back: RMCSatchelFilledFaxResponderFreePress
     belt: CMClipboard
     pocket1: RMCPouchGeneralLarge

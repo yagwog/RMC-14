@@ -8,7 +8,6 @@
   - !type:RoleTimeRequirement
     role: CMJobLiaison
     time: 270000 # 75 hours
-  setPreference: false
   ranks:
     RMCRankWeYaExecutiveSpecialist: []
   startingGear: RMCGearWeYaResponder
@@ -44,7 +43,6 @@
   id: RMCGearWeYaResponder
   equipment:
     # ears: RMCHeadsetWeYaResponder # removed for now, may come back as listen-only
-    eyes: RMCGlassesMedicalHUDGlasses
     back: RMCSatchelFilledFaxResponderWeYa
     belt: CMClipboard
     head: RMCHeadCapWestonYamadaDark

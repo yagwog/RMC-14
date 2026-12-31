@@ -15,6 +15,7 @@
     - CMOther
     - CMRequisitions
     - CMSurvivor
+    - RMCFaxResponders
 
 - type: entity
   id: CMJobsMedical

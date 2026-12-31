@@ -1,24 +1,34 @@
+using System.Linq;
 using Content.Server._RMC14.Rules.DistressSignal;
 using Content.Server.GameTicking;
+using Content.Server.Preferences.Managers;
 using Content.Server.Spawners.EntitySystems;
 using Content.Server.Station.Systems;
+using Content.Server.StationRecords;
+using Content.Server.StationRecords.Systems;
 using Content.Shared._RMC14.CCVar;
+using Content.Shared._RMC14.Cryostorage;
 using Content.Shared._RMC14.FaxResponder;
 using Content.Shared._RMC14.GameTicking;
 using Content.Shared.GameTicking;
+using Content.Shared.Preferences;
 using Content.Shared.Roles;
+using Content.Shared.StationRecords;
 using Robust.Shared.Configuration;
 using Robust.Shared.Map;
+using Robust.Shared.Player;
 using Robust.Shared.Prototypes;
 using Robust.Shared.Random;
 
 namespace Content.Server._RMC14.FaxResponder;
 
-public sealed partial class FaxResponderSystem : EntitySystem
+public sealed partial class FaxResponderSystem : SharedFaxResponderSystem
 {
     [Dependency] private IConfigurationManager _config = default!;
     [Dependency] private GameTicker _gameTicker = default!;
+    [Dependency] private IServerPreferencesManager _prefs = default!;
     [Dependency] private IRobustRandom _random = default!;
+    [Dependency] private StationRecordsSystem _stationRecords = default!;
     [Dependency] private StationSpawningSystem _stationSpawning = default!;
 
     // Jobs that show up in the lobby button window
@@ -28,9 +38,6 @@ public sealed partial class FaxResponderSystem : EntitySystem
         "CMFreePressResponder",
     ];
 
-    // Jobs that have already been claimed this round, one player each
-    private readonly HashSet<ProtoId<JobPrototype>> _taken = new();
-
     public override void Initialize()
     {
         base.Initialize();
@@ -38,8 +45,12 @@ public sealed partial class FaxResponderSystem : EntitySystem
         // Run before the distress signal and default spawn systems, otherwise they put responders on the ship
         SubscribeLocalEvent<PlayerSpawningEvent>(OnPlayerSpawning,
             before: [typeof(CMDistressSignalRuleSystem), typeof(SpawnPointSystem)]);
+        // after distress signal loads the fax office and picks xenos and survivors
+        SubscribeLocalEvent<RulePlayerSpawningEvent>(OnRulePlayerSpawning,
+            after: [typeof(CMDistressSignalRuleSystem)]);
         SubscribeLocalEvent<PlayerSpawnCompleteEvent>(OnPlayerSpawnComplete);
-        SubscribeLocalEvent<RoundRestartCleanupEvent>(OnRoundRestartCleanup);
+        SubscribeLocalEvent<FaxResponderComponent, EnteredCryostorageEvent>(OnResponderEnteredCryostorage);
+        SubscribeLocalEvent<FaxResponderComponent, ComponentRemove>(OnResponderRemove);
         SubscribeLocalEvent<RMCPlayerJoinedLobbyEvent>(OnPlayerJoinedLobby);
         SubscribeNetworkEvent<FaxResponderStatusRequest>(OnStatusRequest);
         SubscribeNetworkEvent<JoinFaxResponderRequest>(OnJoinRequest);
@@ -77,20 +88,52 @@ public sealed partial class FaxResponderSystem : EntitySystem
             args.Station);
     }
 
+    private void OnRulePlayerSpawning(RulePlayerSpawningEvent ev)
+    {
+        if (!_config.GetCVar(RMCCVars.RMCFaxRespondersEnabled))
+            return;
+
+        for (var priority = JobPriority.High; priority > JobPriority.Never; priority--)
+        {
+            foreach (var job in VisibleJobs)
+            {
+                if (!IsTaken(job) && HasSpawnPoint(job))
+                    PickRoundstartResponder(ev, job, priority);
+            }
+        }
+    }
+
     private void OnPlayerSpawnComplete(PlayerSpawnCompleteEvent ev)
     {
         if (ev.JobId == null || Array.IndexOf(VisibleJobs, (ProtoId<JobPrototype>) ev.JobId) < 0)
             return;
 
-        if (_taken.Add(ev.JobId))
-            RaiseNetworkEvent(GetStatus());
+        var responder = EnsureComp<FaxResponderComponent>(ev.Mob);
+        responder.Job = ev.JobId;
+        responder.Station = ev.Station;
+        RaiseNetworkEvent(GetStatus());
 
         RaiseNetworkEvent(new FaxResponderRulesEvent(), ev.Player);
     }
 
-    private void OnRoundRestartCleanup(RoundRestartCleanupEvent ev)
+    private void OnResponderEnteredCryostorage(Entity<FaxResponderComponent> ent, ref EnteredCryostorageEvent args)
     {
-        _taken.Clear();
+        RemCompDeferred<FaxResponderComponent>(ent);
+
+        // fax office isnt part of a station so cryo leaves their record
+        if (ent.Comp.Station is not { } station ||
+            !TryComp(station, out StationRecordsComponent? records) ||
+            _stationRecords.GetRecordByName(station, Name(ent), records) is not { } id)
+        {
+            return;
+        }
+
+        _stationRecords.RemoveRecord(new StationRecordKey(id, station), records);
+    }
+
+    private void OnResponderRemove(Entity<FaxResponderComponent> ent, ref ComponentRemove args)
+    {
+        RaiseNetworkEvent(GetStatus());
     }
 
     private void OnPlayerJoinedLobby(ref RMCPlayerJoinedLobbyEvent ev)
@@ -113,13 +156,14 @@ public sealed partial class FaxResponderSystem : EntitySystem
         if (_gameTicker.RunLevel != GameRunLevel.InRound)
             return;
 
-        if (!_gameTicker.PlayerGameStatuses.TryGetValue(session.UserId, out var status) ||
-            status == PlayerGameStatus.JoinedGame)
-        {
+        if (!_gameTicker.PlayerGameStatuses.TryGetValue(session.UserId, out var status))
             return;
-        }
 
-        if (Array.IndexOf(VisibleJobs, msg.Job) < 0 || _taken.Contains(msg.Job))
+        // players still in a body cant use this to leave it
+        if (status == PlayerGameStatus.JoinedGame && !HasComp<JoinFaxResponderComponent>(session.AttachedEntity))
+            return;
+
+        if (Array.IndexOf(VisibleJobs, msg.Job) < 0 || IsTaken(msg.Job))
             return;
 
         // Without a spawn point the default spawn system would put them on the ship instead
@@ -128,12 +172,75 @@ public sealed partial class FaxResponderSystem : EntitySystem
 
         // Handles mind, job role, bans, whitelist and playtime checks.
         // OnPlayerSpawning places them at the fax responder spawn point.
-        _gameTicker.MakeJoinGame(session, EntityUid.Invalid, msg.Job);
+        _gameTicker.MakeJoinGame(session, EntityUid.Invalid, msg.Job, character: GetResponderProfile(session, msg.Job));
+    }
+
+    private void PickRoundstartResponder(RulePlayerSpawningEvent ev, ProtoId<JobPrototype> job, JobPriority priority)
+    {
+        var candidates = new List<ICommonSession>();
+        foreach (var player in ev.PlayerPool)
+        {
+            if (ev.Profiles.TryGetValue(player.UserId, out var profile) &&
+                profile.JobPriorities.GetValueOrDefault(job) == priority)
+            {
+                candidates.Add(player);
+            }
+        }
+
+        _random.Shuffle(candidates);
+        foreach (var player in candidates)
+        {
+            var character = GetResponderProfile(player, job);
+
+            // spawning checks bans and hours so only keep whoever actually joined
+            _gameTicker.MakeJoinGame(player, EntityUid.Invalid, job, lateJoin: false, character: character);
+            if (_gameTicker.PlayerGameStatuses.GetValueOrDefault(player.UserId) != PlayerGameStatus.JoinedGame)
+                continue;
+
+            ev.PlayerPool.Remove(player);
+            return;
+        }
+    }
+
+    // character with this job set highest and the selected one wins ties
+    private HumanoidCharacterProfile? GetResponderProfile(ICommonSession player, ProtoId<JobPrototype> job)
+    {
+        if (!_prefs.TryGetCachedPreferences(player.UserId, out var prefs))
+            return null;
+
+        var best = prefs.SelectedCharacter as HumanoidCharacterProfile;
+        var bestPriority = best?.JobPriorities.GetValueOrDefault(job) ?? JobPriority.Never;
+        foreach (var slot in prefs.Characters.Keys.Order())
+        {
+            if (prefs.Characters[slot] is not HumanoidCharacterProfile character)
+                continue;
+
+            var priority = character.JobPriorities.GetValueOrDefault(job);
+            if (priority <= bestPriority)
+                continue;
+
+            best = character;
+            bestPriority = priority;
+        }
+
+        return best;
     }
 
     private bool HasSpawnPoint(ProtoId<JobPrototype> job)
     {
         var query = EntityQueryEnumerator<FaxResponderSpawnPointComponent>();
+        while (query.MoveNext(out _, out var comp))
+        {
+            if (comp.Job == job)
+                return true;
+        }
+
+        return false;
+    }
+
+    private bool IsTaken(ProtoId<JobPrototype> job)
+    {
+        var query = AllEntityQuery<FaxResponderComponent>();
         while (query.MoveNext(out _, out var comp))
         {
             if (comp.Job == job)
@@ -154,7 +261,7 @@ public sealed partial class FaxResponderSystem : EntitySystem
             if (!HasSpawnPoint(job))
                 continue;
 
-            jobs.Add(new FaxResponderJobStatus(job, _taken.Contains(job)));
+            jobs.Add(new FaxResponderJobStatus(job, IsTaken(job)));
         }
 
         return new FaxResponderStatusEvent(jobs);

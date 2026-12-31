@@ -74,6 +74,20 @@
     event: !type:JoinXenoActionEvent
 
 - type: entity
+  id: RMCActionJoinFaxResponder
+  name: Join as Fax Responder
+  description: Answer the ship's faxes as a fax responder, if you have the playtime for it.
+  components:
+  - type: Action
+    checkCanInteract: false
+    clientExclusive: true
+    icon:
+      sprite: _RMC14/Structures/Machines/fax_machine.rsi
+      state: icon
+  - type: InstantAction
+    event: !type:JoinFaxResponderActionEvent
+
+- type: entity
   id: ActionToggleVisibility
   name: Toggle Visibility
   description: Toggles your visibility, while you're invisible your friend can still hear what you say.

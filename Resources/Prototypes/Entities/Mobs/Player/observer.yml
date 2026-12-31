@@ -73,6 +73,7 @@
   # RMC - FindParasite Event
   - type: FindParasite
   - type: JoinXeno
+  - type: JoinFaxResponder # RMC14
   - type: UserInterface
     interfaces:
       enum.XenoFindParasiteUI.Key:
